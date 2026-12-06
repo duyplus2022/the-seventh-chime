@@ -4,7 +4,7 @@
 // kit's vendor/makefun-game.ts. Outside the grader, MAKEFUN_OUTPUT_DIR
 // stands in for /output. Deterministic: files are copied in sorted order.
 
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-game.ts';
@@ -12,7 +12,13 @@ import { buildDossier } from './vendor/makefun-game.ts';
 const repoRoot = resolve(join(fileURLToPath(import.meta.url), '..'));
 const outDir = resolve(process.env.MAKEFUN_OUTPUT_DIR || '/output');
 
-rmSync(outDir, { recursive: true, force: true });
+// The output directory itself must stay: in the grader it is a mount point
+// owned by root, and removing it fails (EACCES/EPERM) for the program's user.
+// Clear only the entries inside it, tolerating an empty or absent directory.
+mkdirSync(outDir, { recursive: true });
+for (const entry of readdirSync(outDir)) {
+  rmSync(join(outDir, entry), { recursive: true, force: true });
+}
 mkdirSync(join(outDir, 'game'), { recursive: true });
 mkdirSync(join(outDir, 'screenshots'), { recursive: true });
 
@@ -28,4 +34,19 @@ const dossier = buildDossier(outDir, {
 });
 
 writeFileSync(join(outDir, 'dossier.json'), dossier);
+
+// cpSync preserves the repository's read-only modes and writeFileSync /
+// mkdirSync follow the process umask; pin every handed-in entry to a
+// world-readable mode so the output does not depend on either.
+const makeWorldReadable = (path: string): void => {
+  const st = lstatSync(path);
+  if (st.isDirectory()) {
+    chmodSync(path, 0o755);
+    for (const entry of readdirSync(path)) makeWorldReadable(join(path, entry));
+  } else if (st.isFile()) {
+    chmodSync(path, 0o644);
+  }
+};
+for (const entry of readdirSync(outDir)) makeWorldReadable(join(outDir, entry));
+
 console.log(`dossier.json written: ${dossier.length} bytes`);
